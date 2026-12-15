@@ -8,11 +8,10 @@ A first-person demolition derby game built in Unity. Drive against bot-controlle
  
 | Member | Focus |
 | --- | --- |
-| Henry Parubrub | Vehicles and vehicle behaviors |
+| Henry Parubrub | Vehicles, vehicle behaviors, and UI |
 | Aaron Yubac | Arena, bots, and bot behaviors |
 | Luis Torres | Audio and visual assets |
  
-The UI is split between all three of us.
  
 ## Game Goal
  
