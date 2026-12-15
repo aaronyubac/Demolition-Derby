@@ -841,10 +841,11 @@ GameObject:
   m_Component:
   - component: {fileID: 7299592495563030891}
   - component: {fileID: 980720927722024161}
-  - component: {fileID: 6309221485066381056}
   - component: {fileID: 1282629436037120007}
   - component: {fileID: -805498565748865852}
   - component: {fileID: -7617716761440575021}
+  - component: {fileID: 4539830124913555389}
+  - component: {fileID: 7632835616618747366}
   m_Layer: 0
   m_Name: Car
   m_TagString: Untagged
@@ -900,31 +901,6 @@ Rigidbody:
   m_Interpolate: 0
   m_Constraints: 0
   m_CollisionDetection: 0
---- !u!114 &6309221485066381056
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6804533987727293899}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: ae45083eff9dbba44aa3cbbc0fef191a, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::VehicleController
-  frontLeft: {fileID: 6119746682585189396}
-  frontRight: {fileID: 3440027488851754327}
-  rearLeft: {fileID: 6292691962360398708}
-  rearRight: {fileID: 5519452960505796028}
-  frontLeftMesh: {fileID: 340731678201811976}
-  frontRightMesh: {fileID: 5400797890439732701}
-  rearLeftMesh: {fileID: 1685884466304728646}
-  rearRightMesh: {fileID: 6737939543699281577}
-  motorTorque: 1800
-  brakeTorque: 4000
-  maxSteerAngle: 30
-  maxSpeed: 25
-  centerOfMassOffset: {x: 0, y: -0.6, z: 0}
 --- !u!114 &1282629436037120007
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -977,6 +953,49 @@ MonoBehaviour:
   damageMultiplier: 3
   hitCooldown: 0.1
   logHits: 1
+--- !u!114 &4539830124913555389
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6804533987727293899}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 278c65a1457794c34a61fdce90ed3990, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::VehicleController
+  frontLeft: {fileID: 6119746682585189396}
+  frontRight: {fileID: 3440027488851754327}
+  rearLeft: {fileID: 6292691962360398708}
+  rearRight: {fileID: 5519452960505796028}
+  frontLeftMesh: {fileID: 340731678201811976}
+  frontRightMesh: {fileID: 5400797890439732701}
+  rearLeftMesh: {fileID: 1685884466304728646}
+  rearRightMesh: {fileID: 6737939543699281577}
+  motorTorque: 1800
+  brakeTorque: 4000
+  maxSteerAngle: 30
+  maxSpeed: 25
+  centerOfMassOffset: {x: 0, y: -0.6, z: 0}
+  externalControl: 0
+--- !u!114 &7632835616618747366
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6804533987727293899}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 754fea65cfdfb174eb809e8218506560, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::VehicleDeath
+  wreckBrakeTorque: 1500
+  darkenOnDeath: 1
+  wreckColor: {r: 0.12, g: 0.12, b: 0.12, a: 1}
+  smokeEffect: {fileID: 0}
+  wreckSound: {fileID: 0}
 --- !u!1 &6926053364548891266
 GameObject:
   m_ObjectHideFlags: 0
