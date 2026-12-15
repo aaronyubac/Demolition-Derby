@@ -17,7 +17,45 @@ A first-person demolition derby game built in Unity. Drive against bot-controlle
  
 The player competes against bots in a free-for-all. Wreck the other cars before your own car is wrecked. The last vehicle to survive wins.
 
-## Setup
+
+## AI Bots
+
+### How it works
+
+`BotController` drives a car by feeding throttle, steering and brake values into `VehicleController` through a new `SetInput()` method. Bots use the same wheel physics, `Health` and collision damage as the player, so they follow the same rules.
+
+Each physics tick, the bot is in one of two states:
+
+| State | Behavior |
+|-------|----------|
+| **Chase** | Picks the nearest living car, aims at its predicted position (current position plus velocity times a lead time), and drives at it. Eases off the throttle on sharp turns so it lines up instead of sliding wide. |
+| **Reverse** | Entered after hitting a car, or when the bot is stuck. After a hit, it backs away to build a run-up, steering so its nose swings back toward the target. When stuck, it reverses out of the obstacle. |
+
+Other behavior:
+- **Target selection:** re-evaluated every 0.5 seconds, and immediately if the current target dies.
+- **Stuck detection:** if speed stays below a threshold for 1.5 seconds, the bot reverses out.
+- **Death:** a dead bot stops driving and brakes.
+
+### Files
+
+| File | Purpose |
+|------|---------|
+| `Assets/Vehicles/Scripts/BotController.cs` | Bot decision-making |
+| `Assets/Vehicles/Scripts/VehicleController.cs` | Added an `externalControl` flag and `SetInput()` so a script can drive the car. Player behavior is unchanged when the flag is off. |
+| `Assets/Vehicles/Prefabs/BotCar.prefab` | Prefab Variant of the player car with `BotController` added and `externalControl` enabled |
+
+### Tuning
+
+These values are exposed in the Inspector on `BotController`:
+
+- `leadTime`: how far ahead the bot predicts its target's movement
+- `fullSteerAngle` and `sharpTurnAngle`: how aggressively it steers and when it slows to turn
+- `backOffTime` and `minRunUpDistance`: how far it retreats before the next ram
+- `stuckSpeed`, `stuckTime` and `unstuckReverseTime`: stuck recovery
+
+
+
+## Project Setup
 1. Install Git and Git LFS, then run `git lfs install`
 2. Clone the repo
 3. Run `git config core.autocrlf input`
