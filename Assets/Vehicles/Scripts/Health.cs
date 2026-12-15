@@ -13,6 +13,25 @@ public class Health : MonoBehaviour, IDamageable
     public float CurrentHealth => currentHealth;
     public bool IsDead => currentHealth <= 0f;
 
+        float baseMaxHealth;
+
+    /// <summary>The max health before any upgrades.</summary>
+    public float BaseMaxHealth
+    {
+        get
+        {
+            if (baseMaxHealth <= 0f) baseMaxHealth = maxHealth;
+            return baseMaxHealth;
+        }
+    }
+
+    public void SetMaxHealth(float value)
+    {
+        float original = BaseMaxHealth; // remember the original before changing it
+        maxHealth = Mathf.Max(1f, value);
+        currentHealth = maxHealth;
+    }
+
     void Awake()
     {
         currentHealth = maxHealth;
@@ -29,3 +48,4 @@ public class Health : MonoBehaviour, IDamageable
             onDeath?.Invoke();
     }
 }
+

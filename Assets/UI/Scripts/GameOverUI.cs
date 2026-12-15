@@ -4,7 +4,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
-/// Shows a win or lose screen when GameManager's state changes.
+/// Shows the race result (place and prize money) when GameManager's state changes.
 /// Put this on an object that stays active; the panel child is what gets hidden.
 /// </summary>
 public class GameOverUI : MonoBehaviour
@@ -16,6 +16,8 @@ public class GameOverUI : MonoBehaviour
 
     [Tooltip("Seconds to wait before the screen appears, so the player sees the final hit.")]
     public float showDelay = 1.5f;
+
+    [Tooltip("The scene the second button goes to. Use Garage to send the player to the shop.")]
     public string menuSceneName = "MainMenu";
 
     GameManager.GameState pendingState;
@@ -45,10 +47,30 @@ public class GameOverUI : MonoBehaviour
 
     void Show()
     {
-        titleText.text = pendingState == GameManager.GameState.Won ? "YOU WIN!" : "YOU'RE WRECKED";
+        var manager = GameManager.Instance;
+        int place = manager != null ? manager.PlayerPlace : 0;
+        int payout = manager != null ? manager.PayoutCents : 0;
+
+        string headline = pendingState == GameManager.GameState.Won ? "YOU WIN!" : "YOU'RE WRECKED";
+        string prize = payout > 0 ? $"+{PlayerProfile.FormatMoney(payout)}" : "no prize";
+
+        titleText.text = $"{headline}\n<size=50%>{Ordinal(place)} place   {prize}</size>";
+
         panel.SetActive(true);
         Cursor.lockState = CursorLockMode.None;
         Cursor.visible = true;
+    }
+
+    static string Ordinal(int n)
+    {
+        if (n % 100 >= 11 && n % 100 <= 13) return n + "th";
+        switch (n % 10)
+        {
+            case 1: return n + "st";
+            case 2: return n + "nd";
+            case 3: return n + "rd";
+            default: return n + "th";
+        }
     }
 
     void Restart()

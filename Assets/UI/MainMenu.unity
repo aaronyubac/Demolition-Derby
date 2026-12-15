@@ -496,7 +496,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MainMenu
   playButton: {fileID: 1765942734}
   quitButton: {fileID: 198175652}
-  gameSceneName: VehicleTest
+  gameSceneName: Garage
 --- !u!1 &858178878
 GameObject:
   m_ObjectHideFlags: 0

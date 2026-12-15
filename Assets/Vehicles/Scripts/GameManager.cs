@@ -5,6 +5,11 @@ using UnityEngine.Events;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
+/// <summary>
+/// Tracks the cars in a race, decides when it ends, and works out the player's finishing place.
+/// Place = the number of cars still running when the player finishes (the last car alive is 1st).
+/// Prize money is paid out through PlayerProfile.
+/// </summary>
 public class GameManager : MonoBehaviour
 {
     public enum GameState { Playing, Won, Lost }
@@ -21,6 +26,13 @@ public class GameManager : MonoBehaviour
 
     public GameState State { get; private set; } = GameState.Playing;
     public int BotsAlive => botsAlive.Count;
+
+    /// <summary>The player's finishing place (1 = winner). Valid once the match is over.</summary>
+    public int PlayerPlace { get; private set; }
+
+    /// <summary>Prize money paid for that place, in cents. Valid once the match is over.</summary>
+    public int PayoutCents { get; private set; }
+
     public event Action<GameState> StateChanged;
 
     readonly HashSet<VehicleDeath> botsAlive = new HashSet<VehicleDeath>();
@@ -64,10 +76,13 @@ public class GameManager : MonoBehaviour
 
         if (car == player)
         {
+            // Every bot still running finishes ahead of the player
+            PlayerPlace = botsAlive.Count + 1;
             SetState(GameState.Lost);
         }
         else if (botsAlive.Remove(car) && botsAlive.Count == 0)
         {
+            PlayerPlace = 1;
             SetState(GameState.Won);
         }
     }
@@ -75,6 +90,11 @@ public class GameManager : MonoBehaviour
     void SetState(GameState newState)
     {
         State = newState;
+
+        // Pay out before anyone is told, so the UI can show the prize
+        PayoutCents = PlayerProfile.PayoutForPlace(PlayerPlace);
+        PlayerProfile.AddMoney(PayoutCents);
+
         StateChanged?.Invoke(newState);
 
         if (newState == GameState.Won) onWin?.Invoke();
