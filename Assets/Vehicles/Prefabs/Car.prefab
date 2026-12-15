@@ -1041,8 +1041,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 0ec07f14befe32642a0468b92fc65501, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::VehicleCollisionDamage
-  minImpactSpeed: 4
-  damageMultiplier: 3
+  minImpactSpeed: 2.5
+  damageMultiplier: 7.5
   hitCooldown: 0.1
   logHits: 1
 --- !u!114 &4539830124913555389

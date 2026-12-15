@@ -19,5 +19,9 @@ MonoBehaviour:
   speedBonus: 0
   strengthBonus: 0
   handlingBonus: 0
+  modelPrefab: {fileID: 632367767493644257, guid: 15b38e814f518f345aa1a3ab71cb8b40, type: 3}
+  modelOffset: {x: 0, y: 0, z: 0}
+  modelRotation: {x: 0, y: 180, z: 0}
+  modelScale: {x: 1, y: 1, z: 1}
   tint: {r: 0.12, g: 0.12, b: 0.12, a: 1}
   visualScale: {x: 1, y: 1, z: 1}
