@@ -57,14 +57,32 @@ public class BotController : MonoBehaviour
     [SerializeField] float minRunUpDistance = 10f;   // keep backing off until at least this far
 
     [Header("Stuck Recovery")]
-    [SerializeField] float stuckSpeed = 1.5f;
-    [SerializeField] float stuckTime = 1.2f;
+    [Tooltip("Counts as stuck if the bot hasn't moved this far (metres) within Stuck Time. Distance-based, so jitter against a wall can't hide it.")]
+    [SerializeField] float progressDistance = 1.5f;
+    [SerializeField] float stuckTime = 1.5f;
     [SerializeField] float unstuckReverseTime = 1.2f;
     [Tooltip("After backing out, drive forward turning toward open space for this long.")]
     [SerializeField] float escapeTime = 0.9f;
+    [Tooltip("With no NavMesh route and no clear line to the target, the bot slides around the obstacle on one committed side until the line is clear.")]
+    [SerializeField] float circumventLateral = 15f;
+    [Tooltip("If still blocked after this long, switch to the other side (the first choice was a dead end).")]
+    [SerializeField] float circumventTimeout = 10f;
 
     [Header("Debug")]
     [SerializeField] bool drawGizmos = true;
+
+    // Live readout: select the bot in play mode and read these in the Inspector.
+#pragma warning disable 0414
+    [Header("Debug Readout (read-only)")]
+    [SerializeField] string dbgState;
+    [SerializeField] float dbgSpeed;
+    [SerializeField] float dbgStuckTimer;
+    [SerializeField] bool dbgPathValid;
+    [SerializeField] bool dbgDirectClear;
+    [SerializeField] bool dbgLineOfSight;
+    [SerializeField] float dbgCircumventSide;
+    [SerializeField] float dbgProbeLeft, dbgProbeCenter, dbgProbeRight;
+#pragma warning restore 0414
 
     const int MaxCorners = 32;
 
@@ -103,6 +121,13 @@ public class BotController : MonoBehaviour
     float lastStuckTime = -999f;
     float escapeUntil;
     float escapeSteer;
+    float circumventSide;           // 0 = not going around anything, +1 = around the right, -1 = around the left
+    float circumventStart;
+    float losClearSince = -1f;
+    bool hasLineOfSight = true;     // nothing solid (except cars) between us and the target
+    float nextLosCheck;
+    Vector3 progressAnchor;
+    Vector3 reverseAnchor;
 
     void Awake()
     {
@@ -134,6 +159,8 @@ public class BotController : MonoBehaviour
 
         if (Time.time >= nextRepathTime)
             UpdatePath();
+
+        UpdateLineOfSight();
 
         UpdateStuckDetection();
 
@@ -170,7 +197,10 @@ public class BotController : MonoBehaviour
         }
 
         if (targetRb != previous)
-            nextRepathTime = 0f; // new target, route to it right away
+        {
+            nextRepathTime = 0f;   // new target, route to it right away
+            circumventSide = 0f;
+        }
     }
 
     // ---------- Pathfinding ----------
@@ -209,6 +239,15 @@ public class BotController : MonoBehaviour
     // otherwise the target's predicted position.
     Vector3 GetAimPoint()
     {
+        // No route and no clear line: slide around the obstacle on a committed side
+        // (it never flips mid-way, so the bot can't oscillate along the wall).
+        if (!pathValid && !hasLineOfSight && circumventSide != 0f)
+        {
+            Vector3 toTarget = Flat(targetRb.position - transform.position).normalized;
+            Vector3 right = Vector3.Cross(Vector3.up, toTarget);
+            return transform.position + (right * circumventSide + toTarget * 0.25f) * circumventLateral;
+        }
+
         Vector3 lead = targetRb.position + targetRb.linearVelocity * leadTime;
         if (!pathValid) return lead;
 
@@ -268,6 +307,37 @@ public class BotController : MonoBehaviour
 
         steer = Mathf.Clamp(steer + avoid * avoidStrength, -1f, 1f);
         throttle = Mathf.Min(throttle, Mathf.Lerp(1f, avoidSlowdown, lastCenter));
+    }
+
+    void UpdateLineOfSight()
+    {
+        if (Time.time < nextLosCheck) return;
+        nextLosCheck = Time.time + 0.1f;
+
+        Vector3 to = Flat(targetRb.position - transform.position);
+        float dist = to.magnitude;
+        // Clear if nothing solid sits between us and the target (cars are ignored by Probe).
+        hasLineOfSight = dist < 0.01f || Probe(to / dist, dist) >= dist - 0.75f;
+
+        if (hasLineOfSight)
+        {
+            if (losClearSince < 0f) losClearSince = Time.time;
+            if (Time.time - losClearSince > 0.4f) circumventSide = 0f; // clear for a moment: resume the direct chase
+        }
+        else
+        {
+            losClearSince = -1f;
+            if (circumventSide == 0f)
+            {
+                circumventSide = OpenSide();
+                circumventStart = Time.time;
+            }
+            else if (Time.time - circumventStart > circumventTimeout)
+            {
+                circumventSide = -circumventSide; // first side was a dead end, try the other
+                circumventStart = Time.time;
+            }
+        }
     }
 
     // +1 if there's more open space to the right of the car, -1 if to the left.
@@ -331,13 +401,25 @@ public class BotController : MonoBehaviour
             vehicle.SetInput(-1f, steer, false);
         }
 
-        // Something behind us? Give up reversing and drive out instead.
-        if (Time.time - reverseStartTime > 0.5f && rb.linearVelocity.magnitude < stuckSpeed)
-            reverseBlockedTimer += Time.fixedDeltaTime;
+        // Something behind us? Distance-based, like the stuck check. Give up reversing and drive out instead.
+        if (Time.time - reverseStartTime > 0.4f)
+        {
+            if (FlatDistance(transform.position, reverseAnchor) >= 0.5f)
+            {
+                reverseAnchor = transform.position;
+                reverseBlockedTimer = 0f;
+            }
+            else
+            {
+                reverseBlockedTimer += Time.fixedDeltaTime;
+            }
+        }
         else
-            reverseBlockedTimer = 0f;
+        {
+            reverseAnchor = transform.position; // grace period while the car gets moving
+        }
 
-        if (reverseBlockedTimer > 0.4f)
+        if (reverseBlockedTimer > 0.5f)
         {
             StartEscape();
             return;
@@ -366,16 +448,25 @@ public class BotController : MonoBehaviour
         if (!reverseIsUnstuck) unstuckSide = OpenSide();
         escapeSteer = unstuckSide;
         escapeUntil = Time.time + escapeTime;
-        stuckTimer = 0f;
+        if (!hasLineOfSight)
+        {
+            circumventSide = unstuckSide; // keep going the way that was open
+            circumventStart = Time.time;
+        }
         EnterState(State.Chase, 0f);
     }
 
     void UpdateStuckDetection()
     {
-        if (state != State.Chase || Time.time < escapeUntil) { stuckTimer = 0f; return; }
+        if (state != State.Chase || Time.time < escapeUntil) { ResetProgress(); return; }
 
-        if (rb.linearVelocity.magnitude < stuckSpeed) stuckTimer += Time.fixedDeltaTime;
-        else stuckTimer = 0f;
+        if (FlatDistance(transform.position, progressAnchor) >= progressDistance)
+        {
+            ResetProgress(); // we're getting somewhere
+            return;
+        }
+
+        stuckTimer += Time.fixedDeltaTime;
 
         if (stuckTimer >= stuckTime)
         {
@@ -393,6 +484,31 @@ public class BotController : MonoBehaviour
         }
     }
 
+    void ResetProgress()
+    {
+        progressAnchor = transform.position;
+        stuckTimer = 0f;
+    }
+
+    void LateUpdate()
+    {
+        dbgState = health.IsDead ? "Dead"
+                 : targetRb == null ? "No target"
+                 : state == State.Reverse ? (reverseIsUnstuck ? "Reverse (unstuck)" : "Reverse (back off)")
+                 : Time.time < escapeUntil ? "Escape"
+                 : (!pathValid && !hasLineOfSight && circumventSide != 0f) ? "Chase (going around)"
+                 : "Chase";
+        dbgSpeed = rb.linearVelocity.magnitude;
+        dbgStuckTimer = stuckTimer;
+        dbgPathValid = pathValid;
+        dbgDirectClear = directClear;
+        dbgLineOfSight = hasLineOfSight;
+        dbgCircumventSide = circumventSide;
+        dbgProbeLeft = lastLeft;
+        dbgProbeCenter = lastCenter;
+        dbgProbeRight = lastRight;
+    }
+
     void EnterState(State s, float duration, bool unstuck = false)
     {
         state = s;
@@ -400,6 +516,8 @@ public class BotController : MonoBehaviour
         reverseIsUnstuck = unstuck;
         reverseStartTime = Time.time;
         reverseBlockedTimer = 0f;
+        reverseAnchor = transform.position;
+        ResetProgress();
         if (s == State.Chase) nextRepathTime = 0f; // we may have moved a lot, so re-route
     }
 
