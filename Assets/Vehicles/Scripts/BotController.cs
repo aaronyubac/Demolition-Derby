@@ -1,9 +1,12 @@
 using UnityEngine;
- 
+using UnityEngine.AI;
+
 /// <summary>
 /// Basic demolition-derby bot. Picks the nearest living car, steers at it,
-/// and rams it. Backs off after a hit to build a run-up, and reverses out
-/// when stuck. Requires VehicleController.externalControl = true.
+/// and rams it. Uses the NavMesh to route around walls and arena edges, and
+/// short-range probes to steer around objects the NavMesh doesn't know about.
+/// Backs off after a hit to build a run-up, and escapes when wedged.
+/// Requires VehicleController.externalControl = true.
 /// </summary>
 [RequireComponent(typeof(VehicleController))]
 [RequireComponent(typeof(Health))]
@@ -11,50 +14,104 @@ using UnityEngine;
 public class BotController : MonoBehaviour
 {
     enum State { Chase, Reverse }
- 
+
     [Header("Targeting")]
     [SerializeField] float retargetInterval = 0.5f;
     [Tooltip("How many seconds ahead to predict the target's position.")]
     [SerializeField] float leadTime = 0.4f;
- 
+
+    [Header("Pathfinding (NavMesh)")]
+    [Tooltip("Route around obstacles using the baked NavMesh. Falls back to driving straight at the target if no NavMesh exists.")]
+    [SerializeField] bool usePathfinding = true;
+    [SerializeField] float repathInterval = 0.25f;
+    [Tooltip("A path corner counts as reached within this distance. Cars turn wide, so keep this large.")]
+    [SerializeField] float cornerReachDistance = 4f;
+    [Tooltip("How far from the car/target to look for the nearest NavMesh point.")]
+    [SerializeField] float navSampleDistance = 3f;
+
+    [Header("Obstacle Avoidance (probes)")]
+    [Tooltip("Steer around anything the NavMesh missed: props, crates, pillars.")]
+    [SerializeField] bool useAvoidance = true;
+    [Tooltip("Which layers count as obstacles. Other cars are always ignored so bots can still ram.")]
+    [SerializeField] LayerMask obstacleMask = ~0;
+    [SerializeField] float probeRadius = 0.6f;
+    [Tooltip("Height above the car's pivot the probes start from.")]
+    [SerializeField] float probeHeight = 0.8f;
+    [SerializeField] float probeLength = 5f;
+    [Tooltip("Extra probe length per m/s of speed, so fast bots look further ahead.")]
+    [SerializeField] float probeLengthPerSpeed = 0.4f;
+    [SerializeField] float whiskerAngle = 35f;
+    [SerializeField] float avoidStrength = 1.5f;
+    [Tooltip("Throttle multiplier when an obstacle is right ahead.")]
+    [SerializeField] float avoidSlowdown = 0.5f;
+
     [Header("Steering")]
     [Tooltip("Angle (deg) at which the bot applies full steering lock.")]
     [SerializeField] float fullSteerAngle = 35f;
     [Tooltip("Above this angle the bot slows down to turn instead of drifting wide.")]
     [SerializeField] float sharpTurnAngle = 70f;
     [SerializeField] float sharpTurnThrottle = 0.4f;
- 
+
     [Header("Ramming")]
     [SerializeField] float backOffTime = 0.9f;       // reverse time after hitting a car
     [SerializeField] float minRunUpDistance = 10f;   // keep backing off until at least this far
- 
+
     [Header("Stuck Recovery")]
     [SerializeField] float stuckSpeed = 1.5f;
-    [SerializeField] float stuckTime = 1.5f;
+    [SerializeField] float stuckTime = 1.2f;
     [SerializeField] float unstuckReverseTime = 1.2f;
- 
+    [Tooltip("After backing out, drive forward turning toward open space for this long.")]
+    [SerializeField] float escapeTime = 0.9f;
+
     [Header("Debug")]
     [SerializeField] bool drawGizmos = true;
- 
+
+    const int MaxCorners = 32;
+
     VehicleController vehicle;
     Health health;
     Rigidbody rb;
- 
+
     Rigidbody targetRb;
     Health targetHealth;
     float nextRetargetTime;
- 
+
+    // Pathfinding state
+    NavMeshPath navPath;
+    readonly Vector3[] corners = new Vector3[MaxCorners];
+    int cornerCount;
+    int cornerIndex;
+    bool pathValid;
+    bool directClear = true; // true = nothing blocks a straight line to the target
+    float nextRepathTime;
+
+    // Avoidance state
+    readonly RaycastHit[] hitBuffer = new RaycastHit[8];
+    float lastLeft, lastCenter, lastRight, lastProbeLength;
+
+    // State machine
     State state = State.Chase;
     float stateEndTime;
     float stuckTimer;
- 
+
+    // Recovery state
+    bool reverseIsUnstuck;
+    float reverseStartTime;
+    float reverseBlockedTimer;
+    float unstuckSide = 1f;      // +1 = open space is to the right
+    int stuckAttempts;
+    float lastStuckTime = -999f;
+    float escapeUntil;
+    float escapeSteer;
+
     void Awake()
     {
         vehicle = GetComponent<VehicleController>();
         health = GetComponent<Health>();
         rb = GetComponent<Rigidbody>();
+        navPath = new NavMeshPath();
     }
- 
+
     void FixedUpdate()
     {
         if (health.IsDead)
@@ -62,43 +119,47 @@ public class BotController : MonoBehaviour
             vehicle.SetInput(0f, 0f, true);
             return;
         }
- 
+
         if (Time.time >= nextRetargetTime || TargetInvalid())
         {
             PickTarget();
             nextRetargetTime = Time.time + retargetInterval;
         }
- 
+
         if (targetRb == null)
         {
             vehicle.SetInput(0f, 0f, true); // nobody left to hit
             return;
         }
- 
+
+        if (Time.time >= nextRepathTime)
+            UpdatePath();
+
         UpdateStuckDetection();
- 
+
         switch (state)
         {
             case State.Chase: DoChase(); break;
             case State.Reverse: DoReverse(); break;
         }
     }
- 
+
     bool TargetInvalid() => targetRb == null || targetHealth == null || targetHealth.IsDead;
- 
+
     void PickTarget()
     {
+        Rigidbody previous = targetRb;
         targetRb = null;
         targetHealth = null;
         float best = float.MaxValue;
- 
-        var vehicles = FindObjectsByType<VehicleController>();
+
+        var vehicles = FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
         foreach (var v in vehicles)
         {
             if (v.gameObject == gameObject) continue;
             if (!v.TryGetComponent(out Health h) || h.IsDead) continue;
             if (!v.TryGetComponent(out Rigidbody otherRb)) continue;
- 
+
             float d = (v.transform.position - transform.position).sqrMagnitude;
             if (d < best)
             {
@@ -107,85 +168,284 @@ public class BotController : MonoBehaviour
                 targetHealth = h;
             }
         }
+
+        if (targetRb != previous)
+            nextRepathTime = 0f; // new target, route to it right away
     }
- 
-    // Where we want to aim, flattened onto the ground plane
-    Vector3 FlatToTarget()
+
+    // ---------- Pathfinding ----------
+
+    void UpdatePath()
     {
-        Vector3 aimPoint = targetRb.position + targetRb.linearVelocity * leadTime;
-        Vector3 to = aimPoint - transform.position;
-        to.y = 0f;
-        return to;
+        nextRepathTime = Time.time + repathInterval;
+        pathValid = false;
+        directClear = true;
+        cornerCount = 0;
+
+        if (!usePathfinding) return;
+
+        // Snap both ends onto the NavMesh. If either is off it, fall back to a straight chase.
+        if (!NavMesh.SamplePosition(transform.position, out NavMeshHit startHit, navSampleDistance, NavMesh.AllAreas) ||
+            !NavMesh.SamplePosition(targetRb.position, out NavMeshHit endHit, navSampleDistance, NavMesh.AllAreas))
+            return;
+
+        // Raycast returns true when something (a wall or the edge of the mesh) blocks the line.
+        directClear = !NavMesh.Raycast(startHit.position, endHit.position, out _, NavMesh.AllAreas);
+        if (directClear) return;
+
+        if (NavMesh.CalculatePath(startHit.position, endHit.position, NavMesh.AllAreas, navPath) &&
+            navPath.status != NavMeshPathStatus.PathInvalid)
+        {
+            cornerCount = navPath.GetCornersNonAlloc(corners);
+            if (cornerCount > 1)
+            {
+                pathValid = true;
+                cornerIndex = 1; // corner 0 is where we are now
+            }
+        }
     }
- 
+
+    // The point the bot steers toward: the next path corner if the way is blocked,
+    // otherwise the target's predicted position.
+    Vector3 GetAimPoint()
+    {
+        Vector3 lead = targetRb.position + targetRb.linearVelocity * leadTime;
+        if (!pathValid) return lead;
+
+        Vector3 pos = transform.position;
+        while (cornerIndex < cornerCount - 1 && FlatDistance(pos, corners[cornerIndex]) < cornerReachDistance)
+            cornerIndex++;
+
+        return corners[cornerIndex];
+    }
+
+    // ---------- Obstacle avoidance ----------
+
+    // Distance to the nearest obstacle along dir, or 'length' if the way is clear.
+    // Ignores the ground, ramps, our own colliders and other cars (those are targets).
+    float Probe(Vector3 dir, float length)
+    {
+        Vector3 origin = transform.position + Vector3.up * probeHeight;
+        int n = Physics.SphereCastNonAlloc(origin, probeRadius, dir, hitBuffer, length,
+                                           obstacleMask, QueryTriggerInteraction.Ignore);
+        float nearest = length;
+        for (int i = 0; i < n; i++)
+        {
+            RaycastHit h = hitBuffer[i];
+            if (h.distance <= 0f) continue;                       // already overlapping at the start
+            if (h.normal.y > 0.7f) continue;                      // floor or gentle ramp
+            if (h.collider.transform.IsChildOf(transform)) continue;
+            if (h.collider.GetComponentInParent<VehicleController>() != null) continue;
+            if (h.distance < nearest) nearest = h.distance;
+        }
+        return nearest;
+    }
+
+    void ApplyAvoidance(ref float steer, ref float throttle, float aimAngle)
+    {
+        lastLeft = lastCenter = lastRight = 0f;
+        if (!useAvoidance) return;
+
+        float length = probeLength + rb.linearVelocity.magnitude * probeLengthPerSpeed;
+        lastProbeLength = length;
+
+        Vector3 fwd = Flat(transform.forward).normalized;
+        float centerDist = Probe(fwd, length);
+        float leftDist = Probe(Quaternion.AngleAxis(-whiskerAngle, Vector3.up) * fwd, length);
+        float rightDist = Probe(Quaternion.AngleAxis(whiskerAngle, Vector3.up) * fwd, length);
+
+        // If the target is in front of that obstacle (e.g. a car next to a wall), don't flinch from it.
+        bool targetAhead = Mathf.Abs(aimAngle) < 25f &&
+                           FlatDistance(targetRb.position, transform.position) < centerDist;
+
+        lastCenter = targetAhead ? 0f : 1f - centerDist / length;
+        lastLeft = 1f - leftDist / length;
+        lastRight = 1f - rightDist / length;
+
+        float avoid = lastLeft - lastRight; // + = more blocked on the left, so steer right
+        if (lastCenter > 0.2f && Mathf.Abs(avoid) < 0.15f)
+            avoid = (aimAngle >= 0f ? 1f : -1f) * lastCenter; // dead ahead: turn toward the target's side
+
+        steer = Mathf.Clamp(steer + avoid * avoidStrength, -1f, 1f);
+        throttle = Mathf.Min(throttle, Mathf.Lerp(1f, avoidSlowdown, lastCenter));
+    }
+
+    // +1 if there's more open space to the right of the car, -1 if to the left.
+    float OpenSide()
+    {
+        Vector3 fwd = Flat(transform.forward).normalized;
+        float left = Probe(Quaternion.AngleAxis(-70f, Vector3.up) * fwd, 6f);
+        float right = Probe(Quaternion.AngleAxis(70f, Vector3.up) * fwd, 6f);
+        if (Mathf.Approximately(left, right)) return Random.value < 0.5f ? 1f : -1f;
+        return right > left ? 1f : -1f;
+    }
+
+    // ---------- Steering ----------
+
+    static Vector3 Flat(Vector3 v)
+    {
+        v.y = 0f;
+        return v;
+    }
+
+    static float FlatDistance(Vector3 a, Vector3 b) => Flat(a - b).magnitude;
+
     float AngleToTarget(Vector3 flatTo)
     {
-        Vector3 fwd = transform.forward;
-        fwd.y = 0f;
-        return Vector3.SignedAngle(fwd, flatTo, Vector3.up); // + = target is to the right
+        return Vector3.SignedAngle(Flat(transform.forward), flatTo, Vector3.up); // + = aim point is to the right
     }
- 
+
     void DoChase()
     {
-        Vector3 to = FlatToTarget();
+        // Just backed out of a jam: drive forward, turning toward open space.
+        if (Time.time < escapeUntil)
+        {
+            vehicle.SetInput(0.8f, escapeSteer, false);
+            return;
+        }
+
+        Vector3 to = Flat(GetAimPoint() - transform.position);
         float angle = AngleToTarget(to);
- 
+
         float steer = Mathf.Clamp(angle / fullSteerAngle, -1f, 1f);
         float throttle = Mathf.Abs(angle) > sharpTurnAngle ? sharpTurnThrottle : 1f;
- 
+
+        ApplyAvoidance(ref steer, ref throttle, angle);
+
         vehicle.SetInput(throttle, steer, false);
     }
- 
+
     void DoReverse()
     {
-        Vector3 to = FlatToTarget();
-        float angle = AngleToTarget(to);
- 
-        // Reversing flips steering: wheels turned right swing the nose left.
-        // So steer opposite to the target's side to rotate the nose toward it.
-        float steer = -Mathf.Clamp(angle / fullSteerAngle, -1f, 1f);
-        vehicle.SetInput(-1f, steer, false);
- 
+        if (reverseIsUnstuck)
+        {
+            // Back out swinging the nose toward open space (reversing flips steering).
+            vehicle.SetInput(-1f, -unstuckSide * 0.8f, false);
+        }
+        else
+        {
+            Vector3 to = Flat(GetAimPoint() - transform.position);
+            float angle = AngleToTarget(to);
+            // Steer opposite to the aim point's side to rotate the nose toward it.
+            float steer = -Mathf.Clamp(angle / fullSteerAngle, -1f, 1f);
+            vehicle.SetInput(-1f, steer, false);
+        }
+
+        // Something behind us? Give up reversing and drive out instead.
+        if (Time.time - reverseStartTime > 0.5f && rb.linearVelocity.magnitude < stuckSpeed)
+            reverseBlockedTimer += Time.fixedDeltaTime;
+        else
+            reverseBlockedTimer = 0f;
+
+        if (reverseBlockedTimer > 0.4f)
+        {
+            StartEscape();
+            return;
+        }
+
         bool timeUp = Time.time >= stateEndTime;
-        bool farEnough = to.magnitude >= minRunUpDistance;
-        if (timeUp && (farEnough || to.magnitude < 0.1f))
+
+        if (reverseIsUnstuck)
+        {
+            if (timeUp) StartEscape();
+            return;
+        }
+
+        float targetDistance = FlatDistance(targetRb.position, transform.position);
+        // A run-up only makes sense with a clear line to the target; if a wall is in the way, just resume.
+        bool farEnough = targetDistance >= minRunUpDistance || !directClear;
+
+        if (timeUp && farEnough)
             EnterState(State.Chase, 0f);
         else if (Time.time >= stateEndTime + 2f) // don't back up forever
             EnterState(State.Chase, 0f);
     }
- 
+
+    void StartEscape()
+    {
+        if (!reverseIsUnstuck) unstuckSide = OpenSide();
+        escapeSteer = unstuckSide;
+        escapeUntil = Time.time + escapeTime;
+        stuckTimer = 0f;
+        EnterState(State.Chase, 0f);
+    }
+
     void UpdateStuckDetection()
     {
-        if (state != State.Chase) { stuckTimer = 0f; return; }
- 
+        if (state != State.Chase || Time.time < escapeUntil) { stuckTimer = 0f; return; }
+
         if (rb.linearVelocity.magnitude < stuckSpeed) stuckTimer += Time.fixedDeltaTime;
         else stuckTimer = 0f;
- 
+
         if (stuckTimer >= stuckTime)
         {
             stuckTimer = 0f;
-            EnterState(State.Reverse, unstuckReverseTime);
+
+            // Stuck again soon after the last time? Escalate: back out longer and try the other side.
+            stuckAttempts = (Time.time - lastStuckTime < 6f) ? stuckAttempts + 1 : 1;
+            lastStuckTime = Time.time;
+
+            unstuckSide = OpenSide();
+            if (stuckAttempts % 2 == 0) unstuckSide = -unstuckSide;
+
+            float duration = unstuckReverseTime * Mathf.Min(1f + 0.5f * (stuckAttempts - 1), 3f);
+            EnterState(State.Reverse, duration, true);
         }
     }
- 
-    void EnterState(State s, float duration)
+
+    void EnterState(State s, float duration, bool unstuck = false)
     {
         state = s;
         stateEndTime = Time.time + duration;
+        reverseIsUnstuck = unstuck;
+        reverseStartTime = Time.time;
+        reverseBlockedTimer = 0f;
+        if (s == State.Chase) nextRepathTime = 0f; // we may have moved a lot, so re-route
     }
- 
+
     void OnCollisionEnter(Collision collision)
     {
         // After smacking another car, back off and line up another run
-        if (state == State.Chase && collision.gameObject.GetComponentInParent<VehicleController>() != null)
+        if (state == State.Chase && Time.time >= escapeUntil &&
+            collision.gameObject.GetComponentInParent<VehicleController>() != null)
             EnterState(State.Reverse, backOffTime);
     }
- 
+
     void OnDrawGizmosSelected()
     {
         if (!drawGizmos || !Application.isPlaying || targetRb == null) return;
+
         Gizmos.color = state == State.Chase ? Color.red : Color.yellow;
         Gizmos.DrawLine(transform.position + Vector3.up, targetRb.position + Vector3.up);
+
+        // Cyan = the NavMesh route the bot is following around an obstacle
+        if (pathValid)
+        {
+            Gizmos.color = Color.cyan;
+            Vector3 prev = transform.position + Vector3.up;
+            for (int i = cornerIndex; i < cornerCount; i++)
+            {
+                Vector3 p = corners[i] + Vector3.up;
+                Gizmos.DrawLine(prev, p);
+                Gizmos.DrawWireSphere(p, 0.5f);
+                prev = p;
+            }
+        }
+
+        // Probes: green = clear, red = blocked
+        if (useAvoidance && lastProbeLength > 0f)
+        {
+            Vector3 origin = transform.position + Vector3.up * probeHeight;
+            Vector3 fwd = Flat(transform.forward).normalized;
+            DrawProbe(origin, fwd, lastCenter);
+            DrawProbe(origin, Quaternion.AngleAxis(-whiskerAngle, Vector3.up) * fwd, lastLeft);
+            DrawProbe(origin, Quaternion.AngleAxis(whiskerAngle, Vector3.up) * fwd, lastRight);
+        }
+    }
+
+    void DrawProbe(Vector3 origin, Vector3 dir, float blocked)
+    {
+        Gizmos.color = Color.Lerp(Color.green, Color.red, blocked);
+        Gizmos.DrawLine(origin, origin + dir * lastProbeLength);
     }
 }
- 
