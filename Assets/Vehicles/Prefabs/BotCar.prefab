@@ -8,6 +8,10 @@ PrefabInstance:
     serializedVersion: 3
     m_TransformParent: {fileID: 0}
     m_Modifications:
+    - target: {fileID: 1208655728040181002, guid: 163ef7d5c917eda4ebf0a70da7b095ca, type: 3}
+      propertyPath: m_IsActive
+      value: 0
+      objectReference: {fileID: 0}
     - target: {fileID: 4539830124913555389, guid: 163ef7d5c917eda4ebf0a70da7b095ca, type: 3}
       propertyPath: externalControl
       value: 1
