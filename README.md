@@ -1,6 +1,21 @@
 # Demolition Derby
-
-**Unity version:** 6000.6.7f1 (see ProjectSettings/ProjectVersion.txt)
+ 
+A first-person demolition derby game built in Unity. Drive against bot-controlled opponents in different vehicles, wreck the other cars before yours gets wrecked, and be the last vehicle standing.
+ 
+[Halfway Project Demo](https://drive.google.com/file/d/1-Nvfprfl7jTTDa1X_bB1-O2yS6iGm7G4/view?usp=sharing)
+ 
+## Team
+ 
+| Member | Focus |
+| --- | --- |
+| Henry Parubrub | Vehicles, vehicle behaviors, and UI |
+| Aaron Yubac | Arena, bots, and bot behaviors |
+| Luis Torres | Audio and visual assets |
+ 
+ 
+## Game Goal
+ 
+The player competes against bots in a free-for-all. Wreck the other cars before your own car is wrecked. The last vehicle to survive wins.
 
 
 ## AI Bots
