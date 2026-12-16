@@ -73,13 +73,12 @@ public class GarageUI : MonoBehaviour
         PlayerProfile.Changed -= Refresh;
     }
 
-    void Update()
+       void Update()
     {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
-        // Testing shortcut: F1 gives $10
-        if (Keyboard.current != null && Keyboard.current.f1Key.wasPressedThisFrame)
+        // Testing shortcut: F1 gives $10. Debug.isDebugBuild is true in the editor
+        // and in development builds, and false in release builds.
+        if (Debug.isDebugBuild && Keyboard.current != null && Keyboard.current.f1Key.wasPressedThisFrame)
             PlayerProfile.AddMoney(1000);
-#endif
     }
 
     void ShowTab(bool showShop)
