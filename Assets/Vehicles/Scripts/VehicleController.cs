@@ -46,6 +46,39 @@ public class VehicleController : MonoBehaviour
         extSteer = Mathf.Clamp(steer, -1f, 1f);
         extBrake = brake;
     }
+
+        // --- Garage upgrades ---
+    bool baseStatsCaptured;
+    float baseMotorTorque, baseMaxSpeed, baseMaxSteerAngle;
+    float[] baseSidewaysStiffness;
+
+    public void ApplyStats(float speedMultiplier, float handlingMultiplier)
+    {
+        var allWheels = new[] { frontLeft, frontRight, rearLeft, rearRight };
+
+        if (!baseStatsCaptured)
+        {
+            baseStatsCaptured = true;
+            baseMotorTorque = motorTorque;
+            baseMaxSpeed = maxSpeed;
+            baseMaxSteerAngle = maxSteerAngle;
+            baseSidewaysStiffness = new float[allWheels.Length];
+            for (int i = 0; i < allWheels.Length; i++)
+                if (allWheels[i] != null) baseSidewaysStiffness[i] = allWheels[i].sidewaysFriction.stiffness;
+        }
+
+        motorTorque = baseMotorTorque * speedMultiplier;
+        maxSpeed = baseMaxSpeed * speedMultiplier;
+        maxSteerAngle = baseMaxSteerAngle * (1f + (handlingMultiplier - 1f) * 0.5f);
+
+        for (int i = 0; i < allWheels.Length; i++)
+        {
+            if (allWheels[i] == null) continue;
+            var friction = allWheels[i].sidewaysFriction;
+            friction.stiffness = baseSidewaysStiffness[i] * handlingMultiplier;
+            allWheels[i].sidewaysFriction = friction;
+        }
+    }
  
     void Awake()
     {
