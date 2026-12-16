@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c60611a26b035b844b35e82d1d5225c8, type: 3}
+  m_Name: Cockpit1
+  m_EditorClassIdentifier: Assembly-CSharp::VehiclePartData
+  type: 0
+  level: 1
+  displayName: Stock Cockpit
+  priceCents: 0
+  speedBonus: 0
+  strengthBonus: 0
+  handlingBonus: 0
+  modelPrefab: {fileID: 854054586641964993, guid: 9b93c084753000341825cae22b826d5e, type: 3}
+  modelOffset: {x: 0, y: 1.3, z: -0.5}
+  modelRotation: {x: 0, y: 0, z: 0}
+  modelScale: {x: 1, y: 1, z: 1}
+  hideChildrenStartingWith: 
+  tint: {r: 0.55, g: 0.6, b: 0.65, a: 1}
+  visualScale: {x: 1, y: 1, z: 1}
+  hidePlaceholderWithoutModel: 0
