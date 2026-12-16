@@ -1927,7 +1927,7 @@ MonoBehaviour:
     buyButton: {fileID: 611200331}
     buyButtonText: {fileID: 1029582139}
   previewCar: {fileID: 1830717175}
-  raceSceneName: VehicleTest
+  raceSceneName: ArenaMap
   menuSceneName: MainMenu
 --- !u!1 &885106154
 GameObject:

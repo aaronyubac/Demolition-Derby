@@ -44,7 +44,7 @@ public class GarageUI : MonoBehaviour
     public VehicleCustomizer previewCar;
 
     [Header("Scenes")]
-    public string raceSceneName = "VehicleTest";
+    public string raceSceneName = "ArenaMap";
     public string menuSceneName = "MainMenu";
 
     void Start()
