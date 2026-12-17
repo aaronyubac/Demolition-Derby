@@ -180,7 +180,7 @@ public class BotController : MonoBehaviour
         targetHealth = null;
         float best = float.MaxValue;
 
-        var vehicles = FindObjectsByType<VehicleController>(FindObjectsSortMode.None);
+        var vehicles = FindObjectsByType<VehicleController>();
         foreach (var v in vehicles)
         {
             if (v.gameObject == gameObject) continue;
