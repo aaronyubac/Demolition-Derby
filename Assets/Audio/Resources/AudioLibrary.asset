@@ -15,19 +15,19 @@ MonoBehaviour:
   music: {fileID: 8300000, guid: c91ae5c4a4d503946b3498ba06c781e4, type: 3}
   musicVolume: 0.35
   engineLoop: {fileID: 8300000, guid: e687cb4606b681d41b9388cf4eb6a6f0, type: 3}
-  engineIdleVolume: 0.15
-  engineVolume: 0.4
+  engineIdleVolume: 0.1
+  engineVolume: 0.2
   engineMinPitch: 0.7
   engineMaxPitch: 1.8
   engineMaxSpeed: 25
   driftClip: {fileID: 8300000, guid: 3434136f16a5b2641ad8cfa131420cbf, type: 3}
-  driftVolume: 0.6
+  driftVolume: 0.3
   driftMinSpeed: 5
   driftMinTurnRate: 0.8
   crashBody1Clip: {fileID: 8300000, guid: 5c4fa9a4ad3358b41a40db313ca08a14, type: 3}
   crashBody2Clip: {fileID: 8300000, guid: 69943dffd3f65834fa7ebac5f8f74efc, type: 3}
   crashBody3Clip: {fileID: 8300000, guid: 29ea767884f9a55469bae79316314ff9, type: 3}
-  crashVolume: 0.8
+  crashVolume: 0.6
   minImpactSpeed: 2
   hardImpactSpeed: 12
   eliminatedClip: {fileID: 8300000, guid: fbb1db179544d2c4087168b494d6731c, type: 3}

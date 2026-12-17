@@ -23,6 +23,27 @@ public class VehicleController : MonoBehaviour
     [SerializeField] float maxSpeed = 25f; // m/s
     [SerializeField] Vector3 centerOfMassOffset = new Vector3(0f, -0.6f, 0f);
  
+    [Header("Cartoon Handling")]
+    [Tooltip("Extra push forward or backward, in m/s per second. Higher = snappier take-off.")]
+    [SerializeField] float driveAcceleration = 16f;
+    [Tooltip("How hard the car swaps direction when you press the opposite key (forward <-> reverse), in m/s per second. Higher = less delay.")]
+    [SerializeField] float turnAroundAcceleration = 70f;
+    [Tooltip("How quickly the car slows down when you let go of the throttle, in m/s per second.")]
+    [SerializeField] float coastDeceleration = 6f;
+    [Tooltip("Top reverse speed as a fraction of top speed.")]
+    [SerializeField, Range(0.2f, 1f)] float reverseSpeedFraction = 0.75f;
+    [Tooltip("How fast the car spins when steering, in degrees per second, at low speed and at top speed.")]
+    [SerializeField] float turnRateLow = 140f;
+    [SerializeField] float turnRateHigh = 85f;
+    [Tooltip("How quickly the car reaches that spin. Higher = twitchier.")]
+    [SerializeField] float turnResponse = 700f;
+    [Tooltip("How quickly sideways sliding is killed, per second. Higher = more grip, lower = more drifty.")]
+    [SerializeField] float sidewaysGrip = 2.5f;
+    [Tooltip("How quickly the steering wheels reach full lock, per second.")]
+    [SerializeField] float steerResponse = 12f;
+    [Tooltip("Extra push toward the ground while driving, so the car feels heavy and planted.")]
+    [SerializeField] float extraDownforce = 6f;
+
     [Header("Input")]
     [Tooltip("If true, player input is ignored and a bot (or other script) drives via SetInput().")]
     [SerializeField] bool externalControl = false;
@@ -35,6 +56,7 @@ public class VehicleController : MonoBehaviour
     InputAction brakeAction;
  
     // Values set by bots / AI
+    float smoothedSteer;
     float extThrottle;
     float extSteer;
     bool extBrake;
@@ -130,24 +152,80 @@ public class VehicleController : MonoBehaviour
             braking = brakeAction.IsPressed();
         }
  
-        // Rear-wheel drive, with a speed cap
-        float torque = rb.linearVelocity.magnitude < maxSpeed ? throttle * motorTorque : 0f;
+        float dt = Time.fixedDeltaTime;
+        bool grounded = IsGrounded();
+
+        Vector3 forward = transform.forward;
+        float forwardSpeed = Vector3.Dot(rb.linearVelocity, forward);   // + forward, - reverse
+        float forwardCap = maxSpeed;
+        float reverseCap = maxSpeed * reverseSpeedFraction;
+
+        bool hasThrottle = Mathf.Abs(throttle) > 0.1f;
+        bool opposing = hasThrottle && Mathf.Abs(forwardSpeed) > 0.3f && Mathf.Sign(throttle) != Mathf.Sign(forwardSpeed);
+
+        // Wheels still spin and push, with a speed cap for each direction
+        bool underCap = throttle >= 0f ? forwardSpeed < forwardCap : -forwardSpeed < reverseCap;
+        float torque = underCap ? throttle * motorTorque : 0f;
         rearLeft.motorTorque = torque;
         rearRight.motorTorque = torque;
- 
-        // Front-wheel steering
-        float angle = steer * maxSteerAngle;
+
+        // Front-wheel steering, reaching full lock quickly
+        smoothedSteer = Mathf.MoveTowards(smoothedSteer, steer, steerResponse * dt);
+        float angle = smoothedSteer * maxSteerAngle;
         frontLeft.steerAngle = angle;
         frontRight.steerAngle = angle;
- 
-        // Brakes
+
+        // Brakes. Pressing the opposite direction does not use them, so reversing is not held back.
         float brake = braking ? brakeTorque : 0f;
         frontLeft.brakeTorque = brake;
         frontRight.brakeTorque = brake;
         rearLeft.brakeTorque = brake;
         rearRight.brakeTorque = brake;
+
+        if (!grounded) return;
+
+        // Garage upgrades also make the car quicker off the line
+        float power = baseStatsCaptured && baseMotorTorque > 0f ? motorTorque / baseMotorTorque : 1f;
+
+        if (opposing)
+        {
+            // Swap direction almost instantly: push hard toward the new direction until the car is moving that way
+            rb.AddForce(forward * Mathf.Sign(throttle) * turnAroundAcceleration * dt, ForceMode.VelocityChange);
+        }
+        else if (hasThrottle)
+        {
+            if (underCap)
+                rb.AddForce(forward * throttle * driveAcceleration * power * dt, ForceMode.VelocityChange);
+        }
+        else if (!braking)
+        {
+            // No throttle: roll to a stop quickly instead of coasting forever
+            float slow = Mathf.Min(coastDeceleration * dt, Mathf.Abs(forwardSpeed));
+            rb.AddForce(-forward * Mathf.Sign(forwardSpeed) * slow, ForceMode.VelocityChange);
+        }
+
+        // Cartoon turning: the car spins quickly and snaps to the steering, even at low speed
+        float speedFraction = Mathf.Clamp01(Mathf.Abs(forwardSpeed) / Mathf.Max(1f, maxSpeed));
+        float turnRate = Mathf.Lerp(turnRateLow, turnRateHigh, speedFraction) * Mathf.Deg2Rad;
+        float lowSpeedFade = Mathf.Clamp01(Mathf.Abs(forwardSpeed) / 3f);          // no spinning on the spot
+        float targetYaw = smoothedSteer * turnRate * lowSpeedFade * (forwardSpeed >= 0f ? 1f : -1f);
+        float yaw = Vector3.Dot(rb.angularVelocity, transform.up);
+        float newYaw = Mathf.MoveTowards(yaw, targetYaw, turnResponse * Mathf.Deg2Rad * dt);
+        rb.AddTorque(transform.up * (newYaw - yaw), ForceMode.VelocityChange);
+
+        // Grip: slide sideways a little, then straighten out
+        Vector3 sideways = Vector3.Project(rb.linearVelocity, transform.right);
+        rb.AddForce(-sideways * Mathf.Min(1f, sidewaysGrip * dt), ForceMode.VelocityChange);
+
+        // Heavy, planted feel
+        rb.AddForce(Vector3.down * extraDownforce, ForceMode.Acceleration);
     }
- 
+
+    bool IsGrounded()
+    {
+        return frontLeft.isGrounded || frontRight.isGrounded || rearLeft.isGrounded || rearRight.isGrounded;
+    }
+
     void Update()
     {
         SyncWheel(frontLeft, frontLeftMesh);
