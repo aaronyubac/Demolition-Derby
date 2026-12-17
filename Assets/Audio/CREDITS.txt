@@ -1,0 +1,16 @@
+Demolition Derby - audio credits
+Keep this file up to date. Anything under "CC BY" must be credited in the game or on the store page.
+
+Sounds in Assets/Audio/Sounds
+  impactPlate_light_003.ogg, impactPlate_medium_003.ogg, impactPlate_heavy_000.ogg
+      Kenney (kenney.nl), Impact Sounds. License: CC0. No credit needed.
+  explosionCrunch_000.ogg
+      Kenney (kenney.nl), Sci-fi Sounds. License: CC0. No credit needed.
+  engine-loop-1-normalized.wav     Source and license: CHECK (fill in)
+  car-drift-sfx.wav                Source and license: CHECK (fill in)
+  668436__david819__win.mp3        Freesound sound 668436 by david819. License: CHECK on the Freesound page (fill in)
+  435199__lilmati__game-over-02-terminal.wav
+                                   Freesound sound 435199 by lilmati. License: CHECK on the Freesound page (fill in)
+  Green_amp_Gray.mp3               Background music. Source, artist and license: CHECK (fill in)
+
+Placeholder sounds in Assets/Audio/Placeholders were generated for this project and can be deleted once unused.

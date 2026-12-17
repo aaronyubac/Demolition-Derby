@@ -937,6 +937,8 @@ GameObject:
   - component: {fileID: 4539830124913555389}
   - component: {fileID: 7632835616618747366}
   - component: {fileID: 1031614166108516009}
+  - component: {fileID: 6818559248044304309}
+  - component: {fileID: 1602488940313528015}
   m_Layer: 0
   m_Name: Car
   m_TagString: Untagged
@@ -1107,6 +1109,32 @@ MonoBehaviour:
   - {fileID: 4726699221638540273}
   - {fileID: 1151504812598825234}
   - {fileID: 8527374961085756788}
+--- !u!114 &6818559248044304309
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6804533987727293899}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7268956cf24d7284cb55c65d1fac855d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EngineSound
+  playOnBots: 0
+  botVolumeScale: 0.6
+--- !u!114 &1602488940313528015
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6804533987727293899}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 819338422e5cad04a80e4534e5f14aa2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CollisionSound
 --- !u!1 &6926053364548891266
 GameObject:
   m_ObjectHideFlags: 0
