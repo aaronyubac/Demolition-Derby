@@ -939,6 +939,8 @@ GameObject:
   - component: {fileID: 1031614166108516009}
   - component: {fileID: 6818559248044304309}
   - component: {fileID: 1602488940313528015}
+  - component: {fileID: 4815170847149091686}
+  - component: {fileID: 7058677223789707209}
   m_Layer: 0
   m_Name: Car
   m_TagString: Untagged
@@ -976,7 +978,7 @@ Rigidbody:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 6804533987727293899}
   serializedVersion: 5
-  m_Mass: 1500
+  m_Mass: 2000
   m_LinearDamping: 0.05
   m_AngularDamping: 0.5
   m_CenterOfMass: {x: 0, y: 0, z: 0}
@@ -1044,7 +1046,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::VehicleCollisionDamage
   minImpactSpeed: 2.5
-  damageMultiplier: 7.5
+  damageMultiplier: 2.5
   hitCooldown: 0.1
   logHits: 1
 --- !u!114 &4539830124913555389
@@ -1072,6 +1074,16 @@ MonoBehaviour:
   maxSteerAngle: 30
   maxSpeed: 25
   centerOfMassOffset: {x: 0, y: -0.6, z: 0}
+  driveAcceleration: 12
+  turnAroundAcceleration: 70
+  coastDeceleration: 6
+  reverseSpeedFraction: 0.75
+  turnRateLow: 140
+  turnRateHigh: 85
+  turnResponse: 700
+  sidewaysGrip: 2.5
+  steerResponse: 12
+  extraDownforce: 6
   externalControl: 0
 --- !u!114 &7632835616618747366
 MonoBehaviour:
@@ -1135,6 +1147,49 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 819338422e5cad04a80e4534e5f14aa2, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::CollisionSound
+--- !u!114 &4815170847149091686
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6804533987727293899}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 21417966ba263b34db6a020d9afda418, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CameraEffects
+  cameraToMove: {fileID: 0}
+  speedFovBoost: 14
+  speedForFullBoost: 25
+  fovSmoothing: 4
+  maxLean: 3.5
+  leanPerTurnRate: 2.5
+  leanSmoothing: 5
+  minImpact: 3
+  hardImpact: 15
+  maxShakeOffset: 0.12
+  maxShakeRoll: 5
+  shakeSpeed: 28
+  shakeDecay: 1.8
+--- !u!114 &7058677223789707209
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6804533987727293899}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e7e3f4f3872e76a4b8d3c141a2192497, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WreckGlow
+  color: {r: 1, g: 0.45, b: 0.1, a: 1}
+  range: 14
+  maxIntensity: 40
+  flickerSpeed: 9
+  burnTime: 12
+  localOffset: {x: 0, y: 1.2, z: 0}
 --- !u!1 &6926053364548891266
 GameObject:
   m_ObjectHideFlags: 0

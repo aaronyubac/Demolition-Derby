@@ -1,11 +1,14 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 
 /// <summary>
-/// Basic demolition-derby bot. Picks the nearest living car, steers at it,
-/// and rams it. Uses the NavMesh to route around walls and arena edges, and
-/// short-range probes to steer around objects the NavMesh doesn't know about.
-/// Backs off after a hit to build a run-up, and escapes when wedged.
+/// Demolition-derby bot. It ROAMS the whole map between random waypoints, then picks a car to
+/// hunt (spread out so bots don't all chase the same car), rams it a couple of times, and goes
+/// back to roaming. It will also snap at a car that drives right past it.
+/// Uses the NavMesh to route around walls and arena edges, and short-range probes to steer
+/// around objects the NavMesh doesn't know about. Backs off after a hit to build a run-up,
+/// and escapes when wedged.
 /// Requires VehicleController.externalControl = true.
 /// </summary>
 [RequireComponent(typeof(VehicleController))]
@@ -14,8 +17,41 @@ using UnityEngine.AI;
 public class BotController : MonoBehaviour
 {
     enum State { Chase, Reverse }
+    enum Mode { Roam, Attack }
+
+    [Header("Roaming (moves around the map)")]
+    [Tooltip("How long (seconds) the bot cruises around the map between attacks: a random time in this range.")]
+    [SerializeField] float roamTimeMin = 6f;
+    [SerializeField] float roamTimeMax = 12f;
+    [Tooltip("How long (seconds) it hunts one car before going back to roaming.")]
+    [SerializeField] float attackTimeMin = 7f;
+    [SerializeField] float attackTimeMax = 12f;
+    [Tooltip("After this many hits on cars it breaks off the attack and goes roaming again (hit and run).")]
+    [SerializeField] int hitsPerAttack = 2;
+    [Tooltip("After an attack, ignore passing cars for this long so bots don't clump up.")]
+    [SerializeField] float postAttackCalm = 5f;
+    [Tooltip("While roaming, a car closer than this (metres) is attacked on the spot. 0 = never.")]
+    [SerializeField] float aggroRange = 8f;
+    [Tooltip("Roam waypoints are at least this far (metres) from the bot, so it crosses the map.")]
+    [SerializeField] float roamMinDistance = 25f;
+    [SerializeField] float roamArriveDistance = 6f;
+    [Tooltip("Pick a new waypoint if this one hasn't been reached after this many seconds.")]
+    [SerializeField] float roamPointTimeout = 18f;
+    [Tooltip("Top speed (m/s) while roaming. Attacking is full speed.")]
+    [SerializeField] float roamSpeed = 14f;
+    [Tooltip("Only used when the scene has no NavMesh: roam within this radius of the spawn point.")]
+    [SerializeField] float fallbackRoamRadius = 30f;
+
+    [Header("Target Choice (variety)")]
+    [Tooltip("Score added for each other bot already hunting that car. Higher = bots pick different victims.")]
+    [SerializeField] float spreadPenalty = 14f;
+    [Tooltip("Score added for the car this bot attacked last time, so it moves on to someone else.")]
+    [SerializeField] float repeatTargetPenalty = 25f;
+    [Tooltip("Below 1 makes the player a slightly more likely victim.")]
+    [SerializeField] float playerFavor = 0.85f;
 
     [Header("Targeting")]
+    [Tooltip("How often (seconds) a roaming bot checks for a car close enough to attack.")]
     [SerializeField] float retargetInterval = 0.5f;
     [Tooltip("How many seconds ahead to predict the target's position.")]
     [SerializeField] float leadTime = 0.4f;
@@ -90,9 +126,25 @@ public class BotController : MonoBehaviour
     Health health;
     Rigidbody rb;
 
+    static readonly List<BotController> AllBots = new List<BotController>();
+
     Rigidbody targetRb;
     Health targetHealth;
-    float nextRetargetTime;
+    Rigidbody lastTargetRb;
+
+    // Roam / attack cycle
+    Mode mode = Mode.Roam;
+    float modeEndTime;
+    float aggroAllowedFrom;
+    float nextAggroCheck;
+    int hitsThisAttack;
+    Vector3 roamPoint;
+    bool hasRoamPoint;
+    float roamPointTime;
+    Vector3 homePosition;
+    NavMeshPath roamCheckPath;
+    bool navBoundsChecked, navBoundsValid;
+    Bounds navBounds;
 
     // Pathfinding state
     NavMeshPath navPath;
@@ -135,7 +187,25 @@ public class BotController : MonoBehaviour
         health = GetComponent<Health>();
         rb = GetComponent<Rigidbody>();
         navPath = new NavMeshPath();
+        roamCheckPath = new NavMeshPath();
     }
+
+    void OnEnable() { AllBots.Add(this); }
+    void OnDisable() { AllBots.Remove(this); }
+
+    void Start()
+    {
+        homePosition = transform.position;
+        StartRoam(true);   // spread out over the map first, then start hunting
+    }
+
+    // The car this bot is currently hunting (null while roaming). Other bots read this to pick different victims.
+    Rigidbody CurrentVictim => mode == Mode.Attack ? targetRb : null;
+
+    // Where the bot is heading right now: its victim, or its roam waypoint.
+    Vector3 GoalPosition => (mode == Mode.Attack && targetRb != null) ? targetRb.position : roamPoint;
+    Vector3 GoalVelocity => (mode == Mode.Attack && targetRb != null) ? targetRb.linearVelocity : Vector3.zero;
+    bool HasGoal => mode == Mode.Roam ? hasRoamPoint : targetRb != null;
 
     void FixedUpdate()
     {
@@ -145,15 +215,11 @@ public class BotController : MonoBehaviour
             return;
         }
 
-        if (Time.time >= nextRetargetTime || TargetInvalid())
-        {
-            PickTarget();
-            nextRetargetTime = Time.time + retargetInterval;
-        }
+        UpdateMode();
 
-        if (targetRb == null)
+        if (!HasGoal)
         {
-            vehicle.SetInput(0f, 0f, true); // nobody left to hit
+            vehicle.SetInput(0f, 0f, true);
             return;
         }
 
@@ -171,36 +237,221 @@ public class BotController : MonoBehaviour
         }
     }
 
-    bool TargetInvalid() => targetRb == null || targetHealth == null || targetHealth.IsDead;
+    // ---------- Roam / attack cycle ----------
 
-    void PickTarget()
+    void UpdateMode()
     {
-        Rigidbody previous = targetRb;
+        if (mode == Mode.Attack)
+        {
+            // Hit and run: stop after a few hits, when time is up, or when the victim is gone
+            if (TargetInvalid() || Time.time >= modeEndTime || hitsThisAttack >= hitsPerAttack)
+                StartRoam(false);
+            return;
+        }
+
+        // Roaming: head for the waypoint, then pick another one
+        if (!hasRoamPoint ||
+            FlatDistance(transform.position, roamPoint) < roamArriveDistance ||
+            Time.time - roamPointTime > roamPointTimeout)
+            PickRoamPoint();
+
+        if (Time.time < nextAggroCheck) return;
+        nextAggroCheck = Time.time + retargetInterval;
+
+        if (Time.time >= modeEndTime)
+        {
+            StartAttack(PickAttackTarget());
+        }
+        else if (aggroRange > 0f && Time.time >= aggroAllowedFrom)
+        {
+            var close = NearestEnemyWithin(aggroRange);
+            if (close != null) StartAttack(close);
+        }
+    }
+
+    void StartRoam(bool atSpawn)
+    {
+        if (mode == Mode.Attack && targetRb != null) lastTargetRb = targetRb;
+
+        mode = Mode.Roam;
         targetRb = null;
         targetHealth = null;
-        float best = float.MaxValue;
+        modeEndTime = Time.time + (atSpawn
+            ? Random.Range(roamTimeMin * 0.4f, roamTimeMax * 0.7f)
+            : Random.Range(roamTimeMin, roamTimeMax));
+        aggroAllowedFrom = Time.time + postAttackCalm;
+        PickRoamPoint();
+        OnGoalChanged();
+    }
 
-        var vehicles = FindObjectsByType<VehicleController>();
-        foreach (var v in vehicles)
+    void StartAttack(VehicleController victim)
+    {
+        if (victim == null || !victim.TryGetComponent(out Health h) || !victim.TryGetComponent(out Rigidbody victimRb))
+        {
+            // Nobody to hit right now: keep roaming a while longer
+            modeEndTime = Time.time + Random.Range(roamTimeMin, roamTimeMax);
+            return;
+        }
+
+        mode = Mode.Attack;
+        targetRb = victimRb;
+        targetHealth = h;
+        hitsThisAttack = 0;
+        modeEndTime = Time.time + Random.Range(attackTimeMin, attackTimeMax);
+        OnGoalChanged();
+    }
+
+    void OnGoalChanged()
+    {
+        nextRepathTime = 0f;   // new goal, route to it right away
+        circumventSide = 0f;
+    }
+
+    bool TargetInvalid() => targetRb == null || targetHealth == null || targetHealth.IsDead;
+
+    // Chooses a victim with some variety: near cars score better, but a car that other bots
+    // are already hunting, or that this bot hit last time, scores worse. A little randomness on top.
+    VehicleController PickAttackTarget()
+    {
+        VehicleController best = null;
+        float bestScore = float.MaxValue;
+
+        foreach (var v in FindObjectsByType<VehicleController>())
         {
             if (v.gameObject == gameObject) continue;
             if (!v.TryGetComponent(out Health h) || h.IsDead) continue;
             if (!v.TryGetComponent(out Rigidbody otherRb)) continue;
 
-            float d = (v.transform.position - transform.position).sqrMagnitude;
-            if (d < best)
+            float score = FlatDistance(v.transform.position, transform.position);
+
+            int hunters = 0;
+            foreach (var bot in AllBots)
+                if (bot != this && bot.CurrentVictim == otherRb) hunters++;
+            score += hunters * spreadPenalty;
+
+            if (otherRb == lastTargetRb) score += repeatTargetPenalty;
+            if (!v.TryGetComponent<BotController>(out _)) score *= playerFavor;
+
+            score *= Random.Range(0.75f, 1.3f);
+
+            if (score < bestScore)
             {
-                best = d;
-                targetRb = otherRb;
-                targetHealth = h;
+                bestScore = score;
+                best = v;
             }
         }
 
-        if (targetRb != previous)
+        return best;
+    }
+
+    VehicleController NearestEnemyWithin(float range)
+    {
+        VehicleController nearest = null;
+        float best = range * range;
+
+        foreach (var v in FindObjectsByType<VehicleController>())
         {
-            nextRepathTime = 0f;   // new target, route to it right away
-            circumventSide = 0f;
+            if (v.gameObject == gameObject) continue;
+            if (!v.TryGetComponent(out Health h) || h.IsDead) continue;
+
+            float d = Flat(v.transform.position - transform.position).sqrMagnitude;
+            if (d < best)
+            {
+                best = d;
+                nearest = v;
+            }
         }
+
+        return nearest;
+    }
+
+    // ---------- Roam waypoints ----------
+
+    void PickRoamPoint()
+    {
+        roamPointTime = Time.time;
+        hasRoamPoint = true;
+
+        Vector3 farthest = transform.position;
+        float farthestDistance = -1f;
+
+        for (int i = 0; i < 16; i++)
+        {
+            if (!RandomArenaPoint(out Vector3 candidate)) continue;
+            if (!IsReachable(candidate)) continue;
+
+            float d = FlatDistance(candidate, transform.position);
+            if (d >= roamMinDistance)
+            {
+                roamPoint = candidate;
+                OnGoalChanged();
+                return;
+            }
+
+            if (d > farthestDistance)
+            {
+                farthestDistance = d;
+                farthest = candidate;
+            }
+        }
+
+        if (farthestDistance >= 0f)
+        {
+            roamPoint = farthest;
+        }
+        else
+        {
+            Vector2 dir = Random.insideUnitCircle.normalized;
+            roamPoint = transform.position + new Vector3(dir.x, 0f, dir.y) * roamMinDistance;
+        }
+        OnGoalChanged();
+    }
+
+    bool RandomArenaPoint(out Vector3 point)
+    {
+        point = Vector3.zero;
+
+        if (usePathfinding && GetNavBounds(out Bounds b))
+        {
+            const float edge = 3f;
+            float x = Random.Range(b.min.x + edge, Mathf.Max(b.min.x + edge, b.max.x - edge));
+            float z = Random.Range(b.min.z + edge, Mathf.Max(b.min.z + edge, b.max.z - edge));
+            if (!NavMesh.SamplePosition(new Vector3(x, b.center.y, z), out NavMeshHit hit, navSampleDistance * 4f, NavMesh.AllAreas))
+                return false;
+            point = hit.position;
+            return true;
+        }
+
+        Vector2 c = Random.insideUnitCircle * fallbackRoamRadius;
+        point = homePosition + new Vector3(c.x, 0f, c.y);
+        return true;
+    }
+
+    // With a NavMesh, only use waypoints the bot can actually drive to (not walled-off areas)
+    bool IsReachable(Vector3 point)
+    {
+        if (!usePathfinding || !GetNavBounds(out _)) return true;
+        if (!NavMesh.SamplePosition(transform.position, out NavMeshHit start, navSampleDistance, NavMesh.AllAreas)) return true;
+        return NavMesh.CalculatePath(start.position, point, NavMesh.AllAreas, roamCheckPath) &&
+               roamCheckPath.status == NavMeshPathStatus.PathComplete;
+    }
+
+    bool GetNavBounds(out Bounds bounds)
+    {
+        if (!navBoundsChecked)
+        {
+            navBoundsChecked = true;
+            var triangulation = NavMesh.CalculateTriangulation();
+            if (triangulation.vertices != null && triangulation.vertices.Length > 0)
+            {
+                navBounds = new Bounds(triangulation.vertices[0], Vector3.zero);
+                foreach (var vertex in triangulation.vertices) navBounds.Encapsulate(vertex);
+                navBoundsValid = true;
+            }
+        }
+
+        bounds = navBounds;
+        return navBoundsValid;
     }
 
     // ---------- Pathfinding ----------
@@ -216,7 +467,7 @@ public class BotController : MonoBehaviour
 
         // Snap both ends onto the NavMesh. If either is off it, fall back to a straight chase.
         if (!NavMesh.SamplePosition(transform.position, out NavMeshHit startHit, navSampleDistance, NavMesh.AllAreas) ||
-            !NavMesh.SamplePosition(targetRb.position, out NavMeshHit endHit, navSampleDistance, NavMesh.AllAreas))
+            !NavMesh.SamplePosition(GoalPosition, out NavMeshHit endHit, navSampleDistance, NavMesh.AllAreas))
             return;
 
         // Raycast returns true when something (a wall or the edge of the mesh) blocks the line.
@@ -243,12 +494,12 @@ public class BotController : MonoBehaviour
         // (it never flips mid-way, so the bot can't oscillate along the wall).
         if (!pathValid && !hasLineOfSight && circumventSide != 0f)
         {
-            Vector3 toTarget = Flat(targetRb.position - transform.position).normalized;
+            Vector3 toTarget = Flat(GoalPosition - transform.position).normalized;
             Vector3 right = Vector3.Cross(Vector3.up, toTarget);
             return transform.position + (right * circumventSide + toTarget * 0.25f) * circumventLateral;
         }
 
-        Vector3 lead = targetRb.position + targetRb.linearVelocity * leadTime;
+        Vector3 lead = GoalPosition + GoalVelocity * leadTime;
         if (!pathValid) return lead;
 
         Vector3 pos = transform.position;
@@ -295,7 +546,7 @@ public class BotController : MonoBehaviour
 
         // If the target is in front of that obstacle (e.g. a car next to a wall), don't flinch from it.
         bool targetAhead = Mathf.Abs(aimAngle) < 25f &&
-                           FlatDistance(targetRb.position, transform.position) < centerDist;
+                           FlatDistance(GoalPosition, transform.position) < centerDist;
 
         lastCenter = targetAhead ? 0f : 1f - centerDist / length;
         lastLeft = 1f - leftDist / length;
@@ -314,7 +565,7 @@ public class BotController : MonoBehaviour
         if (Time.time < nextLosCheck) return;
         nextLosCheck = Time.time + 0.1f;
 
-        Vector3 to = Flat(targetRb.position - transform.position);
+        Vector3 to = Flat(GoalPosition - transform.position);
         float dist = to.magnitude;
         // Clear if nothing solid sits between us and the target (cars are ignored by Probe).
         hasLineOfSight = dist < 0.01f || Probe(to / dist, dist) >= dist - 0.75f;
@@ -382,6 +633,9 @@ public class BotController : MonoBehaviour
 
         ApplyAvoidance(ref steer, ref throttle, angle);
 
+        // Roaming is a relaxed cruise; attacking is flat out
+        if (mode == Mode.Roam && rb.linearVelocity.magnitude > roamSpeed) throttle = 0f;
+
         vehicle.SetInput(throttle, steer, false);
     }
 
@@ -433,7 +687,7 @@ public class BotController : MonoBehaviour
             return;
         }
 
-        float targetDistance = FlatDistance(targetRb.position, transform.position);
+        float targetDistance = FlatDistance(GoalPosition, transform.position);
         // A run-up only makes sense with a clear line to the target; if a wall is in the way, just resume.
         bool farEnough = targetDistance >= minRunUpDistance || !directClear;
 
@@ -479,6 +733,9 @@ public class BotController : MonoBehaviour
             unstuckSide = OpenSide();
             if (stuckAttempts % 2 == 0) unstuckSide = -unstuckSide;
 
+            // Stuck on the way to a roam waypoint twice: that waypoint is bad, choose another
+            if (mode == Mode.Roam && stuckAttempts >= 2) PickRoamPoint();
+
             float duration = unstuckReverseTime * Mathf.Min(1f + 0.5f * (stuckAttempts - 1), 3f);
             EnterState(State.Reverse, duration, true);
         }
@@ -493,11 +750,12 @@ public class BotController : MonoBehaviour
     void LateUpdate()
     {
         dbgState = health.IsDead ? "Dead"
-                 : targetRb == null ? "No target"
+                 : !HasGoal ? "No goal"
                  : state == State.Reverse ? (reverseIsUnstuck ? "Reverse (unstuck)" : "Reverse (back off)")
                  : Time.time < escapeUntil ? "Escape"
                  : (!pathValid && !hasLineOfSight && circumventSide != 0f) ? "Chase (going around)"
-                 : "Chase";
+                 : mode == Mode.Roam ? "Roam"
+                 : "Attack";
         dbgSpeed = rb.linearVelocity.magnitude;
         dbgStuckTimer = stuckTimer;
         dbgPathValid = pathValid;
@@ -523,18 +781,23 @@ public class BotController : MonoBehaviour
 
     void OnCollisionEnter(Collision collision)
     {
-        // After smacking another car, back off and line up another run
-        if (state == State.Chase && Time.time >= escapeUntil &&
-            collision.gameObject.GetComponentInParent<VehicleController>() != null)
+        if (collision.gameObject.GetComponentInParent<VehicleController>() == null) return;
+
+        // Roaming bots just carry on. Attacking bots count the hit, then back off and line up another run.
+        if (mode != Mode.Attack) return;
+
+        hitsThisAttack++;
+        if (state == State.Chase && Time.time >= escapeUntil)
             EnterState(State.Reverse, backOffTime);
     }
 
     void OnDrawGizmosSelected()
     {
-        if (!drawGizmos || !Application.isPlaying || targetRb == null) return;
+        if (!drawGizmos || !Application.isPlaying || !HasGoal) return;
 
-        Gizmos.color = state == State.Chase ? Color.red : Color.yellow;
-        Gizmos.DrawLine(transform.position + Vector3.up, targetRb.position + Vector3.up);
+        Gizmos.color = mode == Mode.Roam ? new Color(0.3f, 0.6f, 1f) : (state == State.Chase ? Color.red : Color.yellow);
+        Gizmos.DrawLine(transform.position + Vector3.up, GoalPosition + Vector3.up);
+        if (mode == Mode.Roam) Gizmos.DrawWireSphere(roamPoint + Vector3.up, 1f);
 
         // Cyan = the NavMesh route the bot is following around an obstacle
         if (pathValid)
