@@ -27,6 +27,8 @@ public class VehicleCustomizer : MonoBehaviour
     GameObject bodyModel;
     GameObject[] wheelModels;
 
+    public int BodyLevel { get; private set; } = 1;
+
     bool captured;
 
     void Capture()
@@ -77,6 +79,7 @@ public class VehicleCustomizer : MonoBehaviour
         }
 
         var stats = catalog.Evaluate(loadout);
+        BodyLevel = loadout.bodyLevel;
 
         var cockpitPart = catalog.Get(PartType.Cockpit, loadout.cockpitLevel);
         var bodyPart = catalog.Get(PartType.Body, loadout.bodyLevel);
